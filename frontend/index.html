@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CloudTap Arena | AWS Serverless Game</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; display: flex; justify-content: center; padding: 24px 14px; margin: 0; }
+        .container { max-width: 480px; width: 100%; display: flex; flex-direction: column; gap: 16px; }
+        .card { background: #1e293b; padding: 24px; border-radius: 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); border: 1px solid #334155; }
+        h2 { margin: 0 0 4px; color: #38bdf8; text-align: center; }
+        .subtitle { text-align: center; font-size: 13px; color: #94a3b8; margin-bottom: 18px; }
+        .row { display: flex; gap: 10px; }
+        .col { flex: 1; }
+        label { display: block; font-size: 13px; color: #cbd5e1; margin-bottom: 4px; }
+        input { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: white; font-size: 14px; }
+        .stats { display: flex; justify-content: space-around; margin: 18px 0; background: #0f172a; padding: 14px; border-radius: 12px; border: 1px solid #334155; }
+        .stat-box { text-align: center; }
+        .stat-val { font-size: 28px; font-weight: 800; color: #38bdf8; }
+        .stat-lbl { font-size: 12px; color: #94a3b8; }
+        .btn-start { width: 100%; padding: 14px; background: #0284c7; color: white; border: none; border-radius: 10px; font-weight: bold; font-size: 16px; cursor: pointer; transition: transform 0.08s, background 0.2s; }
+        .btn-start:hover { background: #0369a1; }
+        .btn-tap { width: 100%; padding: 36px 14px; background: linear-gradient(135deg, #f59e0b, #ef4444); color: white; border: none; border-radius: 14px; font-weight: 900; font-size: 24px; cursor: pointer; display: none; user-select: none; box-shadow: 0 6px 0 #991b1b; }
+        .btn-tap:active { transform: translateY(4px); box-shadow: 0 2px 0 #991b1b; }
+        #status { margin-top: 14px; padding: 12px; border-radius: 8px; font-size: 13px; display: none; text-align: center; }
+        .ok { background: #064e3b; border: 1px solid #10b981; color: #a7f3d0; }
+        .err { background: #7f1d1d; border: 1px solid #ef4444; color: #fecaca; }
+        .lb-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .lb-header h3 { margin: 0; color: #f8fafc; font-size: 16px; }
+        .btn-refresh { background: #334155; color: #e2e8f0; border: none; padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+        .btn-refresh:hover { background: #475569; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { padding: 8px 6px; text-align: left; border-bottom: 1px solid #334155; }
+        th { color: #94a3b8; font-weight: 600; }
+        .rank-1 { color: #fbbf24; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="card">
+            <h2>🎮 CloudTap Arena</h2>
+            <p class="subtitle">API Gateway + Amazon SQS + DynamoDB + CloudWatch</p>
+
+            <div class="row">
+                <div class="col">
+                    <label>Nickname</label>
+                    <input type="text" id="nama" placeholder="Contoh: Budi" value="Player1">
+                </div>
+                <div class="col">
+                    <label>Kelompok</label>
+                    <input type="text" id="kelompok" placeholder="Contoh: Tim-A" value="Tim-1">
+                </div>
+            </div>
+
+            <div class="stats">
+                <div class="stat-box">
+                    <div class="stat-val" id="timer">10.0</div>
+                    <div class="stat-lbl">Detik Tersisa</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val" id="score">0</div>
+                    <div class="stat-lbl">Total Klik</div>
+                </div>
+            </div>
+
+            <button class="btn-start" id="btnStart" onclick="mulaiGame()">🚀 MULAI GAME (10 DETIK)</button>
+            <button class="btn-tap" id="btnTap" onclick="tambahSkor()">⚡ KLIK CEPAT! ⚡</button>
+            <div id="status"></div>
+        </div>
+
+        <div class="card">
+            <div class="lb-header">
+                <h3>🏆 Top 10 Live Leaderboard</h3>
+                <button class="btn-refresh" onclick="muatLeaderboard()">🔄 Refresh Leaderboard</button>
+            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Pemain</th>
+                        <th>Kelompok</th>
+                        <th>Skor</th>
+                    </tr>
+                </thead>
+                <tbody id="lbBody">
+                    <tr><td colspan="4" style="text-align:center;color:#94a3b8;">Memuat data...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        // GANTI URL DI BAWAH INI DENGAN INVOKE URL API GATEWAY (TANPA GARIS MIRING DI AKHIR)
+        const API_BASE_URL = 'ISI_INVOKE_URL_API_GATEWAY_DISINI';
+
+        let skor = 0;
+        let sisaWaktu = 10.0;
+        let intervalId = null;
+
+        function mulaiGame() {
+            if (API_BASE_URL.includes('ISI_INVOKE_URL')) {
+                alert('Jangan lupa ganti API_BASE_URL di dalam index.html terlebih dahulu!');
+                return;
+            }
+            skor = 0;
+            sisaWaktu = 10.0;
+            document.getElementById('score').innerText = skor;
+            document.getElementById('timer').innerText = sisaWaktu.toFixed(1);
+            document.getElementById('status').style.display = 'none';
+            document.getElementById('btnStart').style.display = 'none';
+            document.getElementById('btnTap').style.display = 'block';
+
+            intervalId = setInterval(() => {
+                sisaWaktu -= 0.1;
+                if (sisaWaktu <= 0) {
+                    sisaWaktu = 0;
+                    clearInterval(intervalId);
+                    selesaiGame();
+                }
+                document.getElementById('timer').innerText = sisaWaktu.toFixed(1);
+            }, 100);
+        }
+
+        function tambahSkor() {
+            if (sisaWaktu > 0) {
+                skor++;
+                document.getElementById('score').innerText = skor;
+            }
+        }
+
+        async function selesaiGame() {
+            document.getElementById('btnTap').style.display = 'none';
+            document.getElementById('btnStart').style.display = 'block';
+            document.getElementById('btnStart').disabled = true;
+            document.getElementById('btnStart').innerText = 'Mengirim skor ke SQS...';
+
+            const statusDiv = document.getElementById('status');
+            const payload = {
+                nama: document.getElementById('nama').value || 'Player',
+                kelompok: document.getElementById('kelompok').value || '-',
+                skor: skor
+            };
+
+            try {
+                const cleanBase = API_BASE_URL.replace(/\/+$/, '');
+                const res = await fetch(`${cleanBase}/score`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                statusDiv.style.display = 'block';
+
+                if (!res.ok || data.error) {
+                    statusDiv.className = 'err';
+                    statusDiv.innerText = 'Error: ' + (data.error || 'Gagal kirim skor');
+                } else {
+                    statusDiv.className = 'ok';
+                    statusDiv.innerText = `✅ ${data.pesan}`;
+                    setTimeout(muatLeaderboard, 1500);
+                }
+            } catch (err) {
+                statusDiv.style.display = 'block';
+                statusDiv.className = 'err';
+                statusDiv.innerText = 'Gagal menghubungi server: ' + err;
+            } finally {
+                document.getElementById('btnStart').disabled = false;
+                document.getElementById('btnStart').innerText = '🚀 MAIN LAGI (10 DETIK)';
+            }
+        }
+
+        async function muatLeaderboard() {
+            if (API_BASE_URL.includes('ISI_INVOKE_URL')) return;
+            const tbody = document.getElementById('lbBody');
+            try {
+                const cleanBase = API_BASE_URL.replace(/\/+$/, '');
+                const res = await fetch(`${cleanBase}/leaderboard`);
+                const data = await res.json();
+                const list = data.leaderboard || [];
+
+                if (list.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#94a3b8;">Belum ada skor. Jadilah yang pertama!</td></tr>';
+                    return;
+                }
+                tbody.innerHTML = list.map((item, i) => `
+                    <tr class="${i === 0 ? 'rank-1' : ''}">
+                        <td>${i === 0 ? '👑' : i + 1}</td>
+                        <td>${escapeHtml(item.nama)}</td>
+                        <td>${escapeHtml(item.kelompok)}</td>
+                        <td><strong>${item.skor}</strong></td>
+                    </tr>
+                `).join('');
+            } catch (err) {
+                tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:#f87171;">Gagal memuat leaderboard</td></tr>`;
+            }
+        }
+
+        function escapeHtml(str) {
+            return String(str).replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+        }
+
+        window.onload = muatLeaderboard;
+    </script>
+</body>
+</html>
